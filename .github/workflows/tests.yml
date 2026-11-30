@@ -1,0 +1,52 @@
+name: Plugin tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wordpress-api:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - wordpress: '6.1'
+            php: '7.4'
+          - wordpress: '6.1'
+            php: '8.4'
+          - wordpress: 'latest'
+            php: '8.4'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Download official WordPress core (no installation)
+        env:
+          WP_VERSION: ${{ matrix.wordpress }}
+        run: |
+          if [ "$WP_VERSION" = latest ]; then
+            url=https://wordpress.org/latest.tar.gz
+          else
+            url="https://wordpress.org/wordpress-$WP_VERSION.tar.gz"
+          fi
+          curl --fail --silent --show-error --location "$url" -o "$RUNNER_TEMP/wordpress.tar.gz"
+          tar -xzf "$RUNNER_TEMP/wordpress.tar.gz" -C "$RUNNER_TEMP"
+      - name: Check PHP and real WordPress APIs
+        env:
+          WP_CORE_DIR: ${{ runner.temp }}/wordpress
+          PHP_VERSION: ${{ matrix.php }}
+        run: |
+          docker pull "php:$PHP_VERSION-cli"
+          docker run --rm --network none --read-only \
+            -v "$PWD:/plugin:ro" -v "$WP_CORE_DIR:/wordpress:ro" \
+            -w /plugin -e WP_CORE_DIR=/wordpress "php:$PHP_VERSION-cli" sh -ec '
+              php --version
+              find . -name "*.php" -not -path "./.git/*" -print0 | xargs -0 -n1 php -l
+              for context in frontend admin rest ajax cron cli; do
+                php tests/run.php "$context"
+              done
+              test -z "$(php yootheme-consent-language.php)"
+            '
+      - name: Check installable ZIP
+        run: python3 scripts/build.py
